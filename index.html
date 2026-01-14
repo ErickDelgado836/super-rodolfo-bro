@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>SUPER RODOLFO BROS + SONIDO</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #5C94FC; font-family: 'Arial Black', sans-serif; touch-action: none; }
+        #start-screen { position: absolute; inset: 0; background: linear-gradient(#5C94FC, #a2c1f7); display: flex; flex-direction: column; justify-content: center; align-items: center; z-index: 200; text-align: center; color: white; }
+        #start-screen h1 { font-size: 50px; color: #E70012; text-shadow: 4px 4px 0 #fff, 6px 6px 0 #000; animation: pulse 1.5s infinite; }
+        .play-button { padding: 15px 40px; font-size: 25px; background: #FFD700; border: 4px solid #fff; border-radius: 12px; cursor: pointer; box-shadow: 0 8px 0 #b8860b; font-family: inherit; }
+        #ui { position: absolute; top: 10px; width: 100%; display: flex; justify-content: space-around; font-size: 18px; color: white; text-shadow: 2px 2px 4px #000; z-index: 10; pointer-events: none; visibility: hidden; }
+        #mobile-controls { position: absolute; bottom: 20px; width: 100%; display: flex; justify-content: space-between; padding: 0 20px; box-sizing: border-box; z-index: 10; display: none; }
+        .btn { width: 65px; height: 65px; background: rgba(0,0,0,0.5); border: 2px solid white; border-radius: 50%; display: flex; justify-content: center; align-items: center; color: white; font-size: 20px; }
+        #game-over { position: absolute; inset: 0; background: rgba(0,0,0,0.9); display: none; flex-direction: column; justify-content: center; align-items: center; color: #E70012; z-index: 100; }
+        @keyframes pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.05); } }
+        @media (max-width: 800px) { #mobile-controls { display: flex; } }
+    </style>
+</head>
+<body>
+
+    <div id="start-screen">
+        <h1>SUPER<br>RODOLFO BROS</h1>
+        <button class="play-button" onclick="initGame()">¡JUGAR CON AUDIO!</button>
+    </div>
+
+    <div id="ui">
+        <div>MONEDAS: <span id="score">0</span></div>
+        <div>VIDAS: <span id="lives">3</span></div>
+    </div>
+
+    <div id="mobile-controls">
+        <div style="display: flex; gap: 10px;">
+            <div class="btn" id="btn-left">←</div>
+            <div class="btn" id="btn-right">→</div>
+        </div>
+        <div class="btn" id="btn-jump" style="width:80px; height:80px; background:#E70012">↑</div>
+    </div>
+
+    <div id="game-over">
+        <h1>GAME OVER</h1>
+        <button onclick="location.reload()" style="padding:10px 20px;">REINTENTAR</button>
+    </div>
+
+    <canvas id="canvas"></canvas>
+
+<script>
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    
+    // --- MOTOR DE AUDIO ---
+    let audioCtx;
+    function initAudio() {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+
+    function playSound(freq, type, duration, vol, slide = 0) {
+        if (!audioCtx) return;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        if (slide !== 0) osc.frequency.exponentialRampToValueAtTime(slide, audioCtx.currentTime + duration);
+        gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + duration);
+        osc.connect(gain); gain.connect(audioCtx.destination);
+        osc.start(); osc.stop(audioCtx.currentTime + duration);
+    }
+
+    // --- VARIABLES DEL JUEGO ---
+    const TILE_SIZE = 48;
+    let score = 0, lives = 3, gameRunning = false, cameraX = 0;
+    const gravity = 0.8, jumpPower = -15;
+    const player = { x: 100, y: 100, w: 34, h: 44, vx: 0, vy: 0, grounded: false };
+    const keys = { left: false, right: false, up: false };
+
+    const level = [
+        "................................................................................",
+        "........222.....................................................................",
+        ".......11111....................................................................",
+        ".........................2222.........2.........................................",
+        "........................111111.......111.......1111111..........................",
+        "................................3...............................................",
+        "P.........22.......11111111111111111111.......11111111...3....3...111111111111",
+        "111111111111111111111111111111111111111.......111111111111111111111111111111111"
+    ];
+
+    let world = [];
+    function buildLevel() {
+        world = [];
+        level.forEach((row, y) => {
+            [...row].forEach((tile, x) => {
+                if (tile !== '.') {
+                    const item = { x: x * TILE_SIZE, y: y * TILE_SIZE, type: tile, collected: false };
+                    world.push(item);
+                    if (tile === 'P') { player.x = item.x; player.y = item.y; }
+                }
+            });
+        });
+    }
+
+    function initGame() {
+        initAudio();
+        document.getElementById('start-screen').style.display = 'none';
+        document.getElementById('ui').style.visibility = 'visible';
+        gameRunning = true;
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+        buildLevel();
+        loop();
+    }
+
+    function update() {
+        if (!gameRunning) return;
+        player.vy += gravity;
+        player.vx = (keys.right - keys.left) * 7;
+        player.x += player.vx;
+        checkCol(true);
+        player.y += player.vy;
+        player.grounded = false;
+        checkCol(false);
+
+        if (keys.up && player.grounded) {
+            player.vy = jumpPower;
+            player.grounded = false;
+            playSound(150, 'triangle', 0.3, 0.2, 400); // Sonido Salto
+        }
+        cameraX = Math.max(0, player.x - canvas.width / 3);
+        if (player.y > canvas.height) die();
+    }
+
+    function checkCol(isX) {
+        world.forEach(obj => {
+            if (obj.type === '1' || obj.type === '2' || obj.type === '3') {
+                if (!obj.collected && player.x < obj.x + TILE_SIZE && player.x + player.w > obj.x && player.y < obj.y + TILE_SIZE && player.y + player.h > obj.y) {
+                    if (obj.type === '1') {
+                        if (isX) {
+                            if (player.vx > 0) player.x = obj.x - player.w;
+                            if (player.vx < 0) player.x = obj.x + TILE_SIZE;
+                        } else {
+                            if (player.vy > 0) { player.y = obj.y - player.h; player.vy = 0; player.grounded = true; }
+                            else { player.y = obj.y + TILE_SIZE; player.vy = 0; }
+                        }
+                    } else if (obj.type === '2') {
+                        obj.collected = true; score += 10;
+                        document.getElementById('score').innerText = score;
+                        playSound(900, 'sine', 0.1, 0.2, 1200); // Sonido Moneda
+                    } else if (obj.type === '3') {
+                        if (!isX && player.vy > 0) {
+                            obj.collected = true; player.vy = -10;
+                            playSound(200, 'square', 0.1, 0.2, 50); // Sonido Pisar
+                        } else { die(); }
+                    }
+                }
+            }
+        });
+    }
+
+    function die() {
+        playSound(100, 'sawtooth', 0.5, 0.3, 20); // Sonido Muerte
+        lives--; document.getElementById('lives').innerText = lives;
+        if (lives <= 0) { gameRunning = false; document.getElementById('game-over').style.display = 'flex'; }
+        else { player.x = 100; player.y = 100; player.vy = 0; }
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        ctx.save(); ctx.translate(-cameraX, 0);
+        world.forEach(obj => {
+            if (obj.collected) return;
+            if (obj.type === '1') { ctx.fillStyle = '#22b14c'; ctx.fillRect(obj.x, obj.y, TILE_SIZE, TILE_SIZE); }
+            else if (obj.type === '2') { ctx.fillStyle = '#ffde00'; ctx.beginPath(); ctx.arc(obj.x+24, obj.y+24, 10, 0, 7); ctx.fill(); }
+            else if (obj.type === '3') { ctx.fillStyle = '#a349a4'; ctx.fillRect(obj.x+10, obj.y+15, 28, 28); }
+        });
+        ctx.fillStyle = '#E70012'; ctx.fillRect(player.x, player.y, player.w, player.h); // Rodolfo
+        ctx.restore();
+    }
+
+    function loop() { if(gameRunning){ update(); draw(); } requestAnimationFrame(loop); }
+
+    window.onkeydown = e => { if(e.key==='ArrowLeft') keys.left=true; if(e.key==='ArrowRight') keys.right=true; if(e.key==='ArrowUp'||e.key===' ') keys.up=true; };
+    window.onkeyup = e => { if(e.key==='ArrowLeft') keys.left=false; if(e.key==='ArrowRight') keys.right=false; if(e.key==='ArrowUp'||e.key===' ') keys.up=false; };
+    
+    const touch = (id, k) => {
+        const el = document.getElementById(id);
+        el.ontouchstart = e => { e.preventDefault(); keys[k] = true; };
+        el.ontouchend = e => { e.preventDefault(); keys[k] = false; };
+    };
+    touch('btn-left', 'left'); touch('btn-right', 'right'); touch('btn-jump', 'up');
+</script>
+</body>
+</html>
